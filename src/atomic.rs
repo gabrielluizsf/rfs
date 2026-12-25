@@ -6,13 +6,31 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// Writes `content` to `target` by staging it in a temporary sibling file and
-/// publishing it with an atomic rename, so the previous file is never truncated
-/// in place.
-///
-/// When `append` is true, the current content of `target` is copied into the
-/// temporary file before `content` is appended.
-pub(crate) fn atomic_write(target: &Path, content: &[u8], append: bool) -> io::Result<()> {
+/// Controls how an atomic write is published.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PublishMode {
+    Replace,
+    CreateNew,
+}
+
+/// Parameters for an atomic write.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct AtomicWrite<'a> {
+    pub target: &'a Path,
+    pub content: &'a [u8],
+    pub append: bool,
+    pub follow_symlinks: bool,
+    pub sync: bool,
+    pub publish: PublishMode,
+}
+
+/// Writes content by staging it in a temporary sibling file and publishing it
+/// atomically, so the previous file is never truncated in place.
+pub(crate) fn atomic_write(req: AtomicWrite<'_>) -> io::Result<()> {
+    let target = resolve_target(req.target, req.follow_symlinks, req.publish)?;
+    let target = target.as_path();
+    ensure_target_allowed(target, req.publish)?;
+
     let parent = parent_dir(target);
     let (file, path) = create_temp(parent)?;
     let mut temp = TempFileGuard {
@@ -21,21 +39,71 @@ pub(crate) fn atomic_write(target: &Path, content: &[u8], append: bool) -> io::R
         committed: false,
     };
 
-    if append {
+    if req.append {
         copy_existing(target, temp.file.as_mut().expect("temp file is open"))?;
     }
 
     let handle = temp.file.as_mut().expect("temp file is open");
-    handle.write_all(content)?;
-    handle.sync_all()?;
+    handle.write_all(req.content)?;
+    if req.sync {
+        handle.sync_all()?;
+    }
     apply_permissions(handle, target)?;
 
     // Windows cannot rename a file while it is still open.
     drop(temp.file.take());
-    fs::rename(&temp.path, target)?;
+    match req.publish {
+        PublishMode::Replace => {
+            fs::rename(&temp.path, target)?;
+        }
+        PublishMode::CreateNew => {
+            fs::hard_link(&temp.path, target)?;
+            fs::remove_file(&temp.path)?;
+        }
+    }
     temp.committed = true;
-    sync_parent(parent);
+    if req.sync {
+        sync_parent(parent);
+    }
     Ok(())
+}
+
+fn resolve_target(
+    target: &Path,
+    follow_symlinks: bool,
+    publish: PublishMode,
+) -> io::Result<PathBuf> {
+    if !follow_symlinks || publish == PublishMode::CreateNew {
+        return Ok(target.to_path_buf());
+    }
+    match fs::symlink_metadata(target) {
+        Ok(metadata) if metadata.file_type().is_symlink() => fs::canonicalize(target),
+        Ok(_) => Ok(target.to_path_buf()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(target.to_path_buf()),
+        Err(error) => Err(error),
+    }
+}
+
+fn ensure_target_allowed(target: &Path, publish: PublishMode) -> io::Result<()> {
+    match fs::symlink_metadata(target) {
+        Ok(metadata) => {
+            if publish == PublishMode::CreateNew {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "target file already exists",
+                ));
+            }
+            if metadata.permissions().readonly() {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "target file is read-only",
+                ));
+            }
+            Ok(())
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
 }
 
 struct TempFileGuard {
@@ -60,15 +128,15 @@ fn parent_dir(target: &Path) -> &Path {
     }
 }
 
-fn create_temp(parent: &Path) -> io::Result<(File, PathBuf)> {
+pub(crate) fn create_temp(parent: &Path) -> io::Result<(File, PathBuf)> {
     for _ in 0..128 {
-        let path = parent.join(format!(".rfs-tmp-{}", temp_token()));
+        let path = parent.join(format!("{}{}", crate::TEMP_PREFIX, temp_token()));
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
+            options.mode(0o666);
         }
         match options.open(&path) {
             Ok(file) => return Ok((file, path)),
