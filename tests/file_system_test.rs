@@ -3,7 +3,7 @@ use rfs_br::file_system::{FileSystem, LocalFileSystem};
 #[test]
 fn test_file_system() {
     let file = "test.txt";
-    let file_system = LocalFileSystem;
+    let file_system = LocalFileSystem::new();
     file_system.create_file(file, bytes("abc")).unwrap();
     file_system.write_file(file, bytes("xyz")).unwrap();
     file_system
@@ -19,5 +19,5 @@ fn test_file_system() {
     assert!(!file_system.read_file(&(test_dir.to_owned()+ "/"+ file)).is_ok());
 }
 fn bytes(content: &str) -> &[u8] {
-    return content.as_bytes();
+    content.as_bytes()
 }
