@@ -7,10 +7,10 @@
 ## ✨ Features
 
 - Create and write to files
-- Read files as `String`
+- Read files as `String` or raw bytes
 - Create directories (including nested ones)
-- Delete files and directories
-- Optional atomic writes (temporary file + rename, never truncating the original)
+- Delete, rename, inspect and list files/directories
+- Optional atomic writes (temporary file + atomic publish, never truncating the original)
 - Trait-based interface: easy to test and extend
 
 ---
@@ -58,5 +58,15 @@ fn main() -> std::io::Result<()> {
 ```
 
 Atomic mode stages content in a private temporary file in the same directory and
-publishes it with an atomic rename. On Unix, existing file permissions are
-preserved and new files are created with mode `0o600`.
+publishes it atomically. On Unix, existing file permissions are preserved and new
+files respect the process `umask`.
+
+Options:
+- `with_follow_symlinks(false)`: replace the symlink itself instead of updating its target (default follows the target).
+- `with_sync(false)`: skip `fsync` for faster frequent saves.
+
+Helpers:
+- `create_new(path, content)`: fails if the file already exists.
+- `rename(from, to)`: fails if destination already exists.
+- `read_bytes`, `metadata`, `exists`, `canonicalize`, `list_dir`.
+- `rfs_br::TEMP_PREFIX` / `rfs_br::is_temp_file(name)` to filter temporary files.
