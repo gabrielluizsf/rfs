@@ -8,6 +8,7 @@
 
 - Create and write to files
 - Read files as `String` or raw bytes
+- Read files of any size in pieces, without loading them whole
 - Create directories (including nested ones)
 - Delete, rename, inspect and list files/directories
 - Optional atomic writes (temporary file + atomic publish, never truncating the original)
@@ -68,5 +69,7 @@ Options:
 Helpers:
 - `create_new(path, content)`: fails if the file already exists.
 - `rename(from, to)`: fails if destination already exists.
+- `read_range(path, offset, len)`: reads only a piece of a file, for files too big to load whole.
+- `open_at(path, offset)`: opens a file for streaming from a position.
 - `read_bytes`, `metadata`, `exists`, `canonicalize`, `list_dir`.
 - `rfs_br::TEMP_PREFIX` / `rfs_br::is_temp_file(name)` to filter temporary files.
