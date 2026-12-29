@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use crate::atomic::{atomic_write, AtomicWrite, PublishMode};
@@ -137,6 +137,31 @@ impl LocalFileSystem {
     /// Reads a file as raw bytes.
     pub fn read_bytes<P: AsRef<Path>>(&self, path: P) -> io::Result<Vec<u8>> {
         fs::read(path)
+    }
+
+    /// Opens a file for streaming, starting at `offset`.
+    ///
+    /// Use it to go through a file of any size without loading it whole.
+    pub fn open_at<P: AsRef<Path>>(&self, path: P, offset: u64) -> io::Result<fs::File> {
+        let mut file = fs::File::open(path)?;
+        file.seek(SeekFrom::Start(offset))?;
+        Ok(file)
+    }
+
+    /// Reads at most `len` bytes starting at `offset`.
+    ///
+    /// Returns fewer bytes when the file ends first, and none when `offset` is past the end.
+    pub fn read_range<P: AsRef<Path>>(
+        &self,
+        path: P,
+        offset: u64,
+        len: u64,
+    ) -> io::Result<Vec<u8>> {
+        let mut out = Vec::new();
+        self.open_at(path, offset)?
+            .take(len)
+            .read_to_end(&mut out)?;
+        Ok(out)
     }
 
     /// Writes bytes atomically only when the target does not already exist.
