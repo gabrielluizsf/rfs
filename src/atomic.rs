@@ -32,7 +32,7 @@ pub(crate) fn atomic_write(req: AtomicWrite<'_>) -> io::Result<()> {
     ensure_target_allowed(target, req.publish)?;
 
     let parent = parent_dir(target);
-    let (file, path) = create_temp(parent)?;
+    let (file, path) = create_temp(parent, is_regular_file(target))?;
     let mut temp = TempFileGuard {
         file: Some(file),
         path,
@@ -45,10 +45,10 @@ pub(crate) fn atomic_write(req: AtomicWrite<'_>) -> io::Result<()> {
 
     let handle = temp.file.as_mut().expect("temp file is open");
     handle.write_all(req.content)?;
+    apply_permissions(handle, target)?;
     if req.sync {
         handle.sync_all()?;
     }
-    apply_permissions(handle, target)?;
 
     // Windows cannot rename a file while it is still open.
     drop(temp.file.take());
@@ -128,7 +128,13 @@ fn parent_dir(target: &Path) -> &Path {
     }
 }
 
-pub(crate) fn create_temp(parent: &Path) -> io::Result<(File, PathBuf)> {
+fn is_regular_file(target: &Path) -> bool {
+    fs::symlink_metadata(target).is_ok_and(|metadata| metadata.is_file())
+}
+
+/// Creates the staging file. With `private`, only the owner can open it on Unix: the
+/// target already has its own permissions, which are applied after the content is written.
+fn create_temp(parent: &Path, private: bool) -> io::Result<(File, PathBuf)> {
     for _ in 0..128 {
         let path = parent.join(format!("{}{}", crate::TEMP_PREFIX, temp_token()));
         let mut options = OpenOptions::new();
@@ -136,8 +142,10 @@ pub(crate) fn create_temp(parent: &Path) -> io::Result<(File, PathBuf)> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o666);
+            options.mode(if private { 0o600 } else { 0o666 });
         }
+        #[cfg(not(unix))]
+        let _ = private;
         match options.open(&path) {
             Ok(file) => return Ok((file, path)),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,

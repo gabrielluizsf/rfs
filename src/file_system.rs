@@ -42,7 +42,8 @@ pub trait FileSystem {
 /// so a failed write never truncates or corrupts the existing file.
 ///
 /// Behavior details:
-/// - existing file permissions are preserved (Unix copies mode from the target);
+/// - existing file permissions are preserved (Unix copies mode from the target), and
+///   until then only the owner can read the temporary file;
 /// - new files use the process umask (temporary file created with mode `0o666` on Unix);
 /// - by default a final symlink is followed and its target is updated; use
 ///   `with_follow_symlinks(false)` to replace the symlink itself;
